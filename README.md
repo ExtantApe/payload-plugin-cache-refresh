@@ -22,6 +22,17 @@ A second press while a refresh runs, or within `cooldownMs` after one, gets 429.
 
 If the tag list can't be read (a function throws, or a tag is empty or longer than 256 characters), nothing is refreshed.
 
+## On its own, and with others
+
+**On its own:** Cache Refresh needs only Payload and Next.js. It adds one endpoint and a dashboard button, and refreshes the tags your site records. It doesn't depend on any other plugin.
+
+**Needs:** Payload `^3.80.0` and Next.js `>=16.0.0` as peer dependencies, with React `^19.0.0` optional. No other EXTANT APE plugin is required.
+
+**Works with:**
+- **Audit Trail:** your `onRefresh` can call Audit Trail's `recordEvent`, so each refresh is kept with who ran it and how many tags it refreshed. That's your own code, and neither plugin imports the other.
+
+**Color Theory:** no direct link. The dashboard button uses its own `--cache-refresh-*` variables, which fall back to Payload's `--theme-*` colors, so it follows Color Theory's admin colors when its `applyToAdmin` option is on. Its focus ring falls back to a fixed orange.
+
 ## Install
 
 ```sh
