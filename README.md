@@ -2,7 +2,7 @@
 
 Cache refresh for Payload: a dashboard button that refreshes your Next.js site's cache tags, for the people you choose, after a confirmation.
 
-**Status:** early. Version 0.1.0 is on npm. The next release, 0.2.0, is a security release and isn't published yet; see the changelog. The plugin is covered by 110 unit tests with `next/cache.js` mocked: who may refresh, the same-site check and the allowed origins, the lock and cooldown, the confirmation step, a failing tag list, a tag that fails to refresh, a logger or hook that throws something other than an error, the audit hook, stale or expire, changed tags or everything, warming, and the words the button shows for each reply. It has not been run against a real Next.js app yet, the button has not been rendered in a browser, and the screen reader behavior is untested.
+**Status:** early. Version 0.2.0, a security release, is on npm; see the changelog. The plugin is covered by 110 unit tests with `next/cache.js` mocked: who may refresh, the same-site check and the allowed origins, the lock and cooldown, the confirmation step, a failing tag list, a tag that fails to refresh, a logger or hook that throws something other than an error, the audit hook, stale or expire, changed tags or everything, warming, and the words the button shows for each reply. It has not been run against a real Next.js app yet, the button has not been rendered in a browser, and the screen reader behavior is untested.
 
 ## What it does
 

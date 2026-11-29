@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.2.0)
+## 0.2.0
 
 - Security release. A host that sets `allowedOrigins` must list at least one http or https address, such as `https://admin.example.org`, or leave it unset. The plugin now refuses to start when the setting is an empty list, isn't a list, or has an entry that isn't an http or https address, and the error says which entry to fix. Hosts that leave it unset need no change.
 - When `allowedOrigins` is set, a request whose browser sends `Origin` must match that list; the request's own origin is never added to it. A request without `Origin` is still accepted only with `Sec-Fetch-Site: same-origin`, as before. When it is unset, the plugin uses Payload's `serverURL`, or the request's origin when `serverURL` is empty or isn't an http or https address. An `Origin` of `null` is never accepted.

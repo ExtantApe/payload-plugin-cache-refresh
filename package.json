@@ -1,6 +1,6 @@
 {
   "name": "@extantape/payload-plugin-cache-refresh",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Cache refresh for Payload: an admin button that refreshes the host's Next.js cache tags for the people the host allows, with a confirmation step, stale-while-revalidate by default, a targeted or full refresh, optional page warming and an audit hook.",
   "keywords": [
     "payload",
