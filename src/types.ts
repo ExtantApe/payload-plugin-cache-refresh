@@ -27,9 +27,11 @@ export type RefreshReport = {
   at: string
   /** How many tags were refreshed. */
   count: number
+  /** How many tags failed to refresh. 0 for a full refresh. The failed tags are not in `tags`. */
+  failed: number
   scope: Scope
   mode: RefreshMode
-  /** The tags themselves, so the host can clear what it recorded for `changedTags`. */
+  /** The tags that were refreshed, and only those, so the host can clear what it recorded for `changedTags`. */
   tags: string[]
 }
 
@@ -67,9 +69,16 @@ export type CacheRefreshOptions = {
   warmDeadlineMs?: number
   /** Minimum time between refreshes, in milliseconds. A second press during a refresh or this wait gets 429. Default 5000. */
   cooldownMs?: number
-  /** Origins a refresh may come from, such as `https://admin.example.org`. Default: Payload's `serverURL`, else the request's own origin. */
+  /**
+   * Origins a refresh may come from, such as `https://admin.example.org`, checked when the browser sends `Origin`. When set, only this list is used: it must hold
+   * at least one entry and every entry must be an http or https address, or the plugin refuses to start.
+   * Unset: Payload's `serverURL`, else the request's own origin.
+   */
   allowedOrigins?: string[]
-  /** Called after a refresh with who, when and how many. A failure here is logged and reported, and never undoes the refresh. */
+  /**
+   * Called after a refresh with who, when, how many and which tags. After a partial failure it gets only the tags
+   * that refreshed. It isn't called when no tag refreshed. A failure here is logged and reported, and never undoes the refresh.
+   */
   onRefresh?: (report: RefreshReport) => void | Promise<void>
   /** The endpoint's path under Payload's API route. Default `/cache-refresh`. */
   endpointPath?: string

@@ -20,6 +20,37 @@ const refuse = (message: string, status: number, reason: string): never => {
   throw new APIError(message, status, { reason }, true)
 }
 
+/** Text for anything a catch receives, whatever was thrown. Never throws. */
+const describeThrown = (err: unknown): string => {
+  try {
+    if (typeof err === 'string') return err
+    const message = err !== null && typeof err === 'object' ? (err as { message?: unknown }).message : undefined
+    if (typeof message === 'string') return message
+    return err === null || err === undefined ? String(err) : `a thrown ${typeof err}`
+  } catch {
+    return 'an unreadable error'
+  }
+}
+
+/** The name of a thrown value, such as `TimeoutError`, or an empty string. Never throws. */
+const nameOf = (err: unknown): string => {
+  try {
+    const name = err !== null && typeof err === 'object' ? (err as { name?: unknown }).name : undefined
+    return typeof name === 'string' ? name : ''
+  } catch {
+    return ''
+  }
+}
+
+/** Writes to Payload's logger. A missing or failing logger never changes what the plugin does. */
+const log = (req: PayloadRequest, level: 'warn' | 'error', message: string): void => {
+  try {
+    req.payload?.logger?.[level]?.(message)
+  } catch {
+    // Logging is best effort.
+  }
+}
+
 /** Sign-in first (401), then the host's rule (403). A rule that throws is a no. */
 async function guard(req: PayloadRequest, opts: CacheRefreshOptions): Promise<RefreshWho> {
   const user = req.user as ({ id: string | number; collection?: string; email?: string } & Record<string, unknown>) | null
@@ -72,14 +103,14 @@ async function warm(req: PayloadRequest, opts: CacheRefreshOptions, tags: string
   try {
     origin = new URL(opts.warmBaseUrl).origin
   } catch {
-    req.payload?.logger?.warn?.('cache-refresh: warmBaseUrl is not a valid address, so nothing was warmed.')
+    log(req, 'warn', 'cache-refresh: warmBaseUrl is not a valid address, so nothing was warmed.')
     return result
   }
   let paths: string[]
   try {
     paths = typeof opts.warmPaths === 'function' ? await opts.warmPaths({ req, tags, scope }) : opts.warmPaths
   } catch (err) {
-    req.payload?.logger?.warn?.(`cache-refresh: the warm path list failed: ${(err as Error).message}`)
+    log(req, 'warn', `cache-refresh: the warm path list failed: ${describeThrown(err)}`)
     return result
   }
   const each = opts.warmTimeoutMs ?? 5000
@@ -108,7 +139,7 @@ async function warm(req: PayloadRequest, opts: CacheRefreshOptions, tags: string
       if (res.ok) result.ok += 1
       else result.failed += 1
     } catch (err) {
-      if ((err as Error)?.name === 'TimeoutError' || (err as Error)?.name === 'AbortError') result.timedOut += 1
+      if (nameOf(err) === 'TimeoutError' || nameOf(err) === 'AbortError') result.timedOut += 1
       else result.failed += 1
     }
   }
@@ -133,13 +164,40 @@ function checkSameSite(req: PayloadRequest, allowed: string[]): void {
   }
 }
 
-const originOf = (u: string | undefined): string | null => {
+/** The origin of an http or https address, or null. Any other scheme has an opaque origin, which browsers send as `null`. */
+const webOrigin = (u: unknown): string | null => {
+  if (typeof u !== 'string' || u.length === 0) return null
   try {
-    return u ? new URL(u).origin : null
+    const url = new URL(u)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    return url.origin === 'null' ? null : url.origin
   } catch {
     return null
   }
 }
+
+/**
+ * The origins a refresh may come from. A list the host set is the only one that counts, and every entry must be an
+ * http or https address. Unset, it is Payload's `serverURL` when that is one, else null (the request's own origin).
+ */
+function resolveAllowedOrigins(allowedOrigins: unknown, serverURL?: string): string[] | null {
+  if (allowedOrigins === undefined) {
+    const own = webOrigin(serverURL)
+    return own ? [own] : null
+  }
+  const prefix = 'payload-plugin-cache-refresh: `allowedOrigins`'
+  if (!Array.isArray(allowedOrigins)) throw new Error(`${prefix} must be a list of addresses such as https://admin.example.org, or left unset.`)
+  if (allowedOrigins.length === 0) throw new Error(`${prefix} is empty. List at least one address such as https://admin.example.org, or leave it unset.`)
+  const out = new Set<string>()
+  for (const [i, entry] of allowedOrigins.entries()) {
+    const origin = webOrigin(entry)
+    if (!origin) throw new Error(`${prefix} entry ${i + 1} is not an http or https address. List addresses such as https://admin.example.org, or leave it unset.`)
+    out.add(origin)
+  }
+  return [...out]
+}
+
+const NO_WARM: WarmResult = { attempted: 0, ok: 0, failed: 0, timedOut: 0, skipped: 0, deadlineReached: false }
 
 const profileFor = (mode: RefreshMode, profile: TagProfile | undefined): TagProfile => (mode === 'expire' ? { expire: 0 } : (profile ?? 'max'))
 
@@ -149,7 +207,7 @@ export function makeEndpoints(opts: CacheRefreshOptions, serverURL?: string): En
   const cooldown = opts.cooldownMs ?? 5000
   let running = false
   let lastEnd = 0
-  const configured = (opts.allowedOrigins ?? [serverURL]).map(originOf).filter((o): o is string => Boolean(o))
+  const configured = resolveAllowedOrigins(opts.allowedOrigins, serverURL)
 
   /** GET: what the button shows. Same guard as the refresh. */
   const status: Endpoint = {
@@ -175,7 +233,8 @@ export function makeEndpoints(opts: CacheRefreshOptions, serverURL?: string): En
     method: 'post',
     handler: async (req) => {
       const who = await guard(req, opts)
-      checkSameSite(req, configured.length > 0 ? configured : [originOf(req.url)].filter((o): o is string => Boolean(o)))
+      const own = configured ? null : webOrigin(req.url)
+      checkSameSite(req, configured ?? (own ? [own] : []))
       const body = await readBody(req)
       if (body.confirm !== true) return refuse('Confirm the refresh first.', 400, 'confirm')
       const scope: Scope = body.scope === 'all' || !opts.changedTags ? 'all' : 'changed'
@@ -188,29 +247,52 @@ export function makeEndpoints(opts: CacheRefreshOptions, serverURL?: string): En
         try {
           tags = await resolveTags(req, opts, scope)
         } catch (err) {
-          req.payload?.logger?.error?.(`cache-refresh: the tag list failed, nothing was refreshed: ${(err as Error).message}`)
+          log(req, 'error', `cache-refresh: the tag list failed, nothing was refreshed: ${describeThrown(err)}`)
           return refuse('The list of tags could not be read, so nothing was refreshed.', 500, 'tags')
         }
 
+        // Every tag is tried, so one failure leaves as much of the site fresh as possible. Only the tags that
+        // refreshed go to onRefresh, so a host clearing what it recorded clears just those.
+        const done: string[] = []
+        let failed = 0
         if (tags.length > 0) {
-          const { revalidateTag } = await import('next/cache.js')
+          let revalidateTag: (tag: string, profile: TagProfile) => unknown
+          try {
+            ;({ revalidateTag } = await import('next/cache.js'))
+          } catch (err) {
+            log(req, 'error', `cache-refresh: next/cache could not be loaded, nothing was refreshed: ${describeThrown(err)}`)
+            return refuse('The site cache could not be reached, so nothing was refreshed.', 500, 'revalidate')
+          }
           const profile = profileFor(mode, opts.profile)
-          for (const tag of tags) revalidateTag(tag, profile)
+          for (const tag of tags) {
+            try {
+              await revalidateTag(tag, profile)
+              done.push(tag)
+            } catch (err) {
+              failed += 1
+              log(req, 'error', `cache-refresh: refreshing the tag ${JSON.stringify(tag)} failed: ${describeThrown(err)}`)
+            }
+          }
         }
 
         const at = new Date().toISOString()
         let audited = true
-        if (tags.length > 0 && opts.onRefresh) {
+        if (done.length > 0 && opts.onRefresh) {
           try {
-            await opts.onRefresh({ who, at, count: tags.length, scope, mode, tags })
+            await opts.onRefresh({ who, at, count: done.length, failed, scope, mode, tags: done })
           } catch (err) {
             audited = false
-            req.payload?.logger?.error?.(`cache-refresh: onRefresh failed after the refresh: ${(err as Error).message}`)
+            log(req, 'error', `cache-refresh: onRefresh failed after the refresh: ${describeThrown(err)}`)
           }
         }
 
-        const warmed = tags.length > 0 ? await warm(req, opts, tags, scope) : { attempted: 0, ok: 0, failed: 0, timedOut: 0, skipped: 0, deadlineReached: false }
-        return json({ refreshed: true, count: tags.length, scope, mode, at, audited, warmed })
+        if (failed > 0) {
+          // Warming is skipped: a page list can't say which pages belong to the tags that failed.
+          const message = done.length > 0 ? `${done.length} of ${tags.length} tags were refreshed and ${failed} failed.` : 'No tags could be refreshed.'
+          return json({ refreshed: false, error: message, reason: 'revalidate', count: done.length, failed, scope, mode, at, audited, warmed: { ...NO_WARM } }, 500)
+        }
+        const warmed = done.length > 0 ? await warm(req, opts, done, scope) : { ...NO_WARM }
+        return json({ refreshed: true, count: done.length, failed: 0, scope, mode, at, audited, warmed })
       } finally {
         running = false
         lastEnd = Date.now()
