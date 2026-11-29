@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const revalidateTag = vi.fn()
 vi.mock('next/cache.js', () => ({ revalidateTag: (...a: unknown[]) => revalidateTag(...a) }))
 
-import { cacheRefreshPlugin, type CacheRefreshOptions } from '../src/index.js'
+import { cacheRefreshPlugin, makeEndpoints, type CacheRefreshOptions } from '../src/index.js'
 
 type FakeUser = { id: string; collection: string; email: string; role?: string }
 const admin: FakeUser = { id: 'u1', collection: 'users', email: 'admin@example.test', role: 'admin' }
@@ -357,5 +357,180 @@ describe('warming', () => {
     vi.stubGlobal('fetch', f)
     await call(endpoints({ ...warmOpts, warmPaths: ['/'] }).post, reqOf(admin, confirmAll))
     expect((f.mock.calls[0] as unknown as [URL, RequestInit])[1].redirect).toBe('manual')
+  })
+})
+
+describe('allowed origins', () => {
+  const start = (allowedOrigins: unknown, serverURL?: string) => () => cacheRefreshPlugin({ ...base, allowedOrigins: allowedOrigins as string[] })({ serverURL } as unknown as Config)
+  const postFor = (opts: Partial<CacheRefreshOptions>, serverURL?: string) =>
+    (cacheRefreshPlugin({ ...base, ...opts })({ serverURL } as unknown as Config) as Config).endpoints!.find((e) => e.method === 'post')!.handler
+  const fromNull = { 'content-type': 'application/json', origin: 'null' }
+
+  it('refuses to start with an empty list, even when serverURL is set', () => {
+    expect(start([])).toThrow(/allowedOrigins.*empty/)
+    expect(start([], 'https://cms.example.test')).toThrow(/allowedOrigins.*empty/)
+  })
+  it('refuses to start when the setting is not a list', () => {
+    expect(start('https://admin.example.test')).toThrow(/allowedOrigins.*list/)
+    expect(start(null)).toThrow(/allowedOrigins.*list/)
+  })
+  it.each([[''], ['not an address'], ['data:text/html,x'], ['file:///srv/admin'], ['app://admin'], ['localhost:3000'], ['null'], [42]])(
+    'refuses to start when an entry is not an http or https address (%j)',
+    (bad) => {
+      expect(start([bad])).toThrow(/allowedOrigins.*entry 1/)
+      expect(start(['https://admin.example.test', bad])).toThrow(/allowedOrigins.*entry 2/)
+    },
+  )
+  it('fails closed in makeEndpoints too, so a set list never falls back to the request origin', () => {
+    expect(() => makeEndpoints({ ...base, allowedOrigins: [] })).toThrow(/allowedOrigins/)
+    expect(() => makeEndpoints({ ...base, allowedOrigins: ['data:,x'] }, 'https://admin.example.test')).toThrow(/allowedOrigins/)
+  })
+  it('reduces each entry to its origin', async () => {
+    const post = postFor({ allowedOrigins: ['https://admin.example.test/admin/', 'https://admin.example.test'] })
+    expect((await call(post, reqOf(admin, confirmAll))).status).toBe(200)
+  })
+  it('never accepts Origin null, whatever serverURL or the request URL is', async () => {
+    for (const serverURL of ['app://cms', 'localhost:3000', 'file:///srv/cms', 'not an address']) {
+      const post = postFor({}, serverURL)
+      expect((await call(post, reqOf(admin, confirmAll, fromNull))).status).toBe(403)
+    }
+    const odd = { ...reqOf(admin, confirmAll, fromNull), url: 'app://cms/api/cache-refresh' } as unknown as PayloadRequest
+    expect((await call(postFor({}), odd)).status).toBe(403)
+    expect(revalidateTag).not.toHaveBeenCalled()
+  })
+  it('keeps the request origin as the default when serverURL is empty or unusable', async () => {
+    for (const serverURL of [undefined, '', 'app://cms']) {
+      const post = postFor({}, serverURL)
+      expect((await call(post, reqOf(admin, confirmAll))).status).toBe(200)
+      const other = { 'content-type': 'application/json', origin: 'https://evil.example.test' }
+      expect((await call(post, reqOf(admin, confirmAll, other))).status).toBe(403)
+    }
+  })
+})
+
+describe('a tag that fails to refresh', () => {
+  const failOn = (...bad: string[]) =>
+    revalidateTag.mockImplementation((tag: string) => {
+      if (bad.includes(tag)) throw new Error('internal detail 7f3a')
+    })
+
+  it('tries every tag, reports honest counts with a non-2xx reply, and passes only the refreshed tags to onRefresh', async () => {
+    failOn('pages')
+    const onRefresh = vi.fn()
+    const out = await call(endpoints({ onRefresh }).post, reqOf(admin, confirmAll))
+    expect(revalidateTag.mock.calls.map((c) => c[0])).toEqual(['posts', 'pages', 'menu'])
+    expect(out.status).toBe(500)
+    expect(out.body).toMatchObject({ refreshed: false, reason: 'revalidate', count: 2, failed: 1, audited: true })
+    expect(onRefresh).toHaveBeenCalledOnce()
+    expect(onRefresh.mock.calls[0]![0]).toMatchObject({ count: 2, failed: 1, tags: ['posts', 'menu'] })
+    expect(logger.error).toHaveBeenCalled()
+  })
+  it('keeps internal error text out of the reply', async () => {
+    failOn('posts', 'menu')
+    const out = await call(endpoints().post, reqOf(admin, confirmAll))
+    expect(JSON.stringify(out.body)).not.toContain('internal detail')
+    expect(String(logger.error.mock.calls.flat().join(' '))).toContain('internal detail')
+  })
+  it('says audited false when onRefresh fails after a partial refresh', async () => {
+    failOn('menu')
+    const out = await call(endpoints({ onRefresh: async () => { throw new Error('audit down') } }).post, reqOf(admin, confirmAll))
+    expect(out).toMatchObject({ status: 500, body: { refreshed: false, count: 2, failed: 1, audited: false } })
+  })
+  it('does not call onRefresh when no tag refreshed', async () => {
+    failOn('posts', 'pages', 'menu')
+    const onRefresh = vi.fn()
+    const out = await call(endpoints({ onRefresh }).post, reqOf(admin, confirmAll))
+    expect(out).toMatchObject({ status: 500, body: { refreshed: false, count: 0, failed: 3 } })
+    expect(onRefresh).not.toHaveBeenCalled()
+  })
+  it('does not warm or claim warming after a failure', async () => {
+    failOn('pages')
+    const f = vi.fn(async () => new Response('ok'))
+    vi.stubGlobal('fetch', f)
+    const out = await call(endpoints({ warmBaseUrl: 'https://site.example.test', warmPaths: ['/'] }).post, reqOf(admin, confirmAll))
+    expect(f).not.toHaveBeenCalled()
+    expect(out.body.warmed).toEqual({ attempted: 0, ok: 0, failed: 0, timedOut: 0, skipped: 0, deadlineReached: false })
+  })
+  it('releases the lock after a partial failure, and the cooldown still applies', async () => {
+    vi.useFakeTimers()
+    failOn('pages')
+    const { post } = endpoints({ cooldownMs: 5000 })
+    expect((await call(post, reqOf(admin, confirmAll))).status).toBe(500)
+    expect((await call(post, reqOf(admin, confirmAll))).status).toBe(429)
+    vi.advanceTimersByTime(5001)
+    revalidateTag.mockReset()
+    expect((await call(post, reqOf(admin, confirmAll))).status).toBe(200)
+  })
+  it('reports failed 0 on a full refresh', async () => {
+    const onRefresh = vi.fn()
+    const out = await call(endpoints({ onRefresh }).post, reqOf(admin, confirmAll))
+    expect(out.body).toMatchObject({ refreshed: true, count: 3, failed: 0 })
+    expect(onRefresh.mock.calls[0]![0]).toMatchObject({ count: 3, failed: 0 })
+  })
+})
+
+describe('a logger that throws', () => {
+  const boom = () => {
+    throw new Error('logger down')
+  }
+  it('does not stop the remaining tags, skip onRefresh or change the reply', async () => {
+    logger.error.mockImplementation(boom)
+    revalidateTag.mockImplementation((tag: string) => {
+      if (tag === 'posts') throw new Error('x')
+    })
+    const onRefresh = vi.fn()
+    const out = await call(endpoints({ onRefresh }).post, reqOf(admin, confirmAll))
+    expect(revalidateTag).toHaveBeenCalledTimes(3)
+    expect(onRefresh.mock.calls[0]![0]).toMatchObject({ count: 2, failed: 1, tags: ['pages', 'menu'] })
+    expect(out).toMatchObject({ status: 500, body: { refreshed: false, count: 2, failed: 1, audited: true } })
+  })
+  it('keeps the audited false reply when onRefresh fails', async () => {
+    logger.error.mockImplementation(boom)
+    const out = await call(endpoints({ onRefresh: async () => { throw new Error('audit down') } }).post, reqOf(admin, confirmAll))
+    expect(out).toMatchObject({ status: 200, body: { refreshed: true, audited: false } })
+  })
+  it('keeps the tag list refusal', async () => {
+    logger.error.mockImplementation(boom)
+    const out = await call(endpoints({ tags: async () => { throw new Error('db down') } }).post, reqOf(admin, confirmAll))
+    expect(out).toMatchObject({ status: 500, body: { error: 'The list of tags could not be read, so nothing was refreshed.' } })
+  })
+  it('does not fail the refresh when warming logs', async () => {
+    logger.warn.mockImplementation(boom)
+    const out = await call(endpoints({ warmBaseUrl: 'not a url', warmPaths: ['/'] }).post, reqOf(admin, confirmAll))
+    expect(out).toMatchObject({ status: 200, body: { refreshed: true } })
+    const out2 = await call(endpoints({ warmBaseUrl: 'https://site.example.test', warmPaths: async () => { throw new Error('x') } }).post, reqOf(admin, confirmAll))
+    expect(out2).toMatchObject({ status: 200, body: { refreshed: true } })
+  })
+})
+
+describe('thrown values that are not errors', () => {
+  const odd: [string, unknown][] = [['null', null], ['undefined', undefined], ['a string', 'plain text'], ['a null-prototype object', Object.create(null)]]
+  it.each(odd)('a tag that throws %s still lets the rest refresh', async (_n, value) => {
+    revalidateTag.mockImplementation((tag: string) => {
+      if (tag === 'pages') throw value
+    })
+    const onRefresh = vi.fn()
+    const out = await call(endpoints({ onRefresh }).post, reqOf(admin, confirmAll))
+    expect(revalidateTag).toHaveBeenCalledTimes(3)
+    expect(out).toMatchObject({ status: 500, body: { refreshed: false, count: 2, failed: 1 } })
+    expect(onRefresh.mock.calls[0]![0].tags).toEqual(['posts', 'menu'])
+    expect(typeof logger.error.mock.calls[0]![0]).toBe('string')
+  })
+  it.each(odd)('onRefresh throwing %s gives audited false', async (_n, value) => {
+    const out = await call(endpoints({ onRefresh: async () => { throw value } }).post, reqOf(admin, confirmAll))
+    expect(out).toMatchObject({ status: 200, body: { refreshed: true, audited: false } })
+  })
+  it.each(odd)('a tag list throwing %s is refused cleanly', async (_n, value) => {
+    const out = await call(endpoints({ tags: async () => { throw value } }).post, reqOf(admin, confirmAll))
+    expect(out).toMatchObject({ status: 500, body: { error: 'The list of tags could not be read, so nothing was refreshed.' } })
+    expect(revalidateTag).not.toHaveBeenCalled()
+  })
+  it.each(odd)('a warm path list or fetch throwing %s never fails the refresh', async (_n, value) => {
+    const warm = { warmBaseUrl: 'https://site.example.test' }
+    const out = await call(endpoints({ ...warm, warmPaths: async () => { throw value } }).post, reqOf(admin, confirmAll))
+    expect(out).toMatchObject({ status: 200, body: { refreshed: true } })
+    vi.stubGlobal('fetch', vi.fn(async () => { throw value }))
+    const out2 = await call(endpoints({ ...warm, warmPaths: ['/'] }).post, reqOf(admin, confirmAll))
+    expect(out2).toMatchObject({ status: 200, body: { refreshed: true, warmed: { attempted: 1, failed: 1 } } })
   })
 })

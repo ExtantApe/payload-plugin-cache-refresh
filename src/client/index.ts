@@ -1,3 +1,3 @@
 'use client'
 
-export { CacheRefreshButton, defaultText, type CacheRefreshText } from './CacheRefreshButton.js'
+export { CacheRefreshButton, defaultText, replyMessage, type CacheRefreshText } from './CacheRefreshButton.js'

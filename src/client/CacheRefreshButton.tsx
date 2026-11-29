@@ -19,6 +19,9 @@ export type CacheRefreshText = {
   warmSkipped: (n: number) => string
   busy: string
   notAudited: string
+  partial: (refreshed: number, failed: number) => string
+  noneRefreshed: string
+  partialNotAudited: string
   failed: string
 }
 
@@ -39,7 +42,36 @@ export const defaultText: CacheRefreshText = {
   warmSkipped: (n) => `${n} ${n === 1 ? 'page was' : 'pages were'} not warmed.`,
   busy: 'A refresh is running or just finished. Try again in a few seconds.',
   notAudited: 'The refresh went through, but the record of it could not be saved.',
+  partial: (n, f) => `Only part of the refresh went through: ${n} ${n === 1 ? 'tag was' : 'tags were'} refreshed and ${f} ${f === 1 ? 'was' : 'were'} not. Try again in a few seconds.`,
+  noneRefreshed: 'The refresh did not go through. No tags were refreshed. Try again in a few seconds.',
+  partialNotAudited: 'The record of the tags that were refreshed could not be saved.',
   failed: 'The refresh did not happen. Nothing was changed.',
+}
+
+type Reply = { count?: unknown; failed?: unknown; reason?: unknown; audited?: unknown; warmed?: { failed?: number; timedOut?: number; skipped?: number } }
+
+/**
+ * What the button says about a refresh reply. `done` is true only for a full refresh, which closes the panel; after
+ * a partial or failed refresh the panel stays open so the admin can try again.
+ */
+export function replyMessage(status: number, body: unknown, text: CacheRefreshText = defaultText): { message: string; done: boolean } {
+  const t = text
+  const out = (body && typeof body === 'object' ? body : {}) as Reply
+  if (status === 429) return { message: t.busy, done: false }
+  if (status < 200 || status >= 300) {
+    if (out.reason !== 'revalidate' || typeof out.count !== 'number' || typeof out.failed !== 'number') return { message: t.failed, done: false }
+    const parts = [out.count > 0 ? t.partial(out.count, out.failed) : t.noneRefreshed]
+    if (out.count > 0 && out.audited === false) parts.push(t.partialNotAudited)
+    return { message: parts.join(' '), done: false }
+  }
+  if (typeof out.count !== 'number') return { message: t.failed, done: false }
+  const parts = [out.count === 0 ? t.nothing : t.done(out.count)]
+  const w = out.warmed
+  if (w?.failed) parts.push(t.warmFailed(w.failed))
+  if (w?.timedOut) parts.push(t.warmTimedOut(w.timedOut))
+  if (w?.skipped) parts.push(t.warmSkipped(w.skipped))
+  if (out.audited === false) parts.push(t.notAudited)
+  return { message: parts.join(' '), done: true }
 }
 
 type Status = { allowed: boolean; mode: 'stale' | 'expire'; hasChanged: boolean; changedCount: number | null }
@@ -101,21 +133,13 @@ export function CacheRefreshButton({ apiRoute = '/api', endpointPath = '/cache-r
     setMessage(t.working)
     try {
       const res = await fetch(url, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, scope: status?.hasChanged ? scope : 'all' }) })
-      if (res.status === 429) {
-        setMessage(t.busy)
-        return
+      const body = await res.json().catch(() => null)
+      const said = replyMessage(res.status, body, t)
+      setMessage(said.message)
+      if (said.done) {
+        setOpen(false)
+        trigger.current?.focus()
       }
-      if (!res.ok) throw new Error('refused')
-      const out = (await res.json()) as { count: number; audited: boolean; warmed?: { failed: number; timedOut?: number; skipped?: number } }
-      const parts = [out.count === 0 ? t.nothing : t.done(out.count)]
-      const w = out.warmed
-      if (w && w.failed > 0) parts.push(t.warmFailed(w.failed))
-      if (w?.timedOut) parts.push(t.warmTimedOut(w.timedOut))
-      if (w?.skipped) parts.push(t.warmSkipped(w.skipped))
-      if (out.audited === false) parts.push(t.notAudited)
-      setMessage(parts.join(' '))
-      setOpen(false)
-      trigger.current?.focus()
     } catch {
       setMessage(t.failed)
     } finally {
