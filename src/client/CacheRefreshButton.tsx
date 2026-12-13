@@ -80,7 +80,7 @@ const v = (name: string, fallback: string) => `var(--cache-refresh-${name}, ${fa
 const ink = v('ink', 'currentColor')
 const paper = v('paper', 'var(--theme-elevation-0, Canvas)')
 const line = v('line', 'color-mix(in srgb, currentColor 45%, transparent)')
-const focus = v('focus', '#b85c00')
+const focus = v('focus', 'var(--theme-text, #b85c00)')
 const s = {
   wrap: { font: 'inherit', color: ink, margin: '0 0 1.5rem' } as CSSProperties,
   button: { font: 'inherit', color: ink, background: paper, border: `1px solid ${line}`, borderRadius: 6, minHeight: 36, padding: '6px 14px', cursor: 'pointer' } as CSSProperties,
@@ -90,7 +90,8 @@ const s = {
   actions: { display: 'flex', gap: 8, marginTop: 12 } as CSSProperties,
   note: { margin: '8px 0 0' } as CSSProperties,
 }
-const css = `.cache-refresh :focus-visible{outline:3px solid ${focus};outline-offset:2px}.cache-refresh button:disabled{cursor:progress;opacity:.7}`
+// The button's styles. Exported for the tests only; the package index doesn't re-export it.
+export const css = `.cache-refresh :focus-visible{outline:3px solid ${focus};outline-offset:2px}.cache-refresh button:disabled{cursor:progress;opacity:.7}`
 
 /**
  * The dashboard button. Renders nothing for anyone the host does not allow. Pressing it opens a confirmation

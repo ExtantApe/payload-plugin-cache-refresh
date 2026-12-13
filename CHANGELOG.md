@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The focus ring follows the admin’s text color.** It was a fixed orange, which does not suit every theme. It is now `--cache-refresh-focus`, then Payload’s `--theme-text`, then the old orange. Tested: one new test reads the styles for the chain. Not tested: the button in a real admin in both modes.
+
 ## 0.2.0
 
 - Security release. A host that sets `allowedOrigins` must list at least one http or https address, such as `https://admin.example.org`, or leave it unset. The plugin now refuses to start when the setting is an empty list, isn't a list, or has an entry that isn't an http or https address, and the error says which entry to fix. Hosts that leave it unset need no change.

@@ -31,3 +31,11 @@ Nothing in `src/` or `test/` changed since the last entry, which covered the 0.2
 - Covered: none yet.
 - Gaps added: none.
 - Gaps skipped (and why): none.
+
+## 2026-12-13: focus ring color
+
+The button's focus ring was a fixed orange. It now follows the host's variable, then the admin's text color.
+
+**Gap added:** `test/focus-color.test.ts` checks the three-step chain in the styles.
+
+**Skipped:** how the ring looks in a real admin, light and dark.
