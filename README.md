@@ -81,7 +81,7 @@ Regenerate Payload's import map after adding it, so the button is found.
 
 The plugin never clears your recorded changed tags. Do that in `onRefresh`, which receives the tags it refreshed.
 
-The button's words can be replaced with the `text` prop (its `partial`, `noneRefreshed` and `partialNotAudited` entries cover a refresh that only partly went through), and its colors with `--cache-refresh-ink`, `--cache-refresh-paper`, `--cache-refresh-line` and `--cache-refresh-focus`. The focus ring follows the admin’s text color unless `--cache-refresh-focus` is set, so it shows in light and dark mode.
+The button's words can be replaced with the `text` prop (its `partial`, `noneRefreshed` and `partialNotAudited` entries cover a refresh that only partly went through), and its colors with `--cache-refresh-ink`, `--cache-refresh-paper`, `--cache-refresh-line` and `--cache-refresh-focus`. The focus ring follows the admin’s text color unless `--cache-refresh-focus` is set, so it should show in light and dark mode (worked out from Payload's colors, not yet seen in a real admin).
 
 ## Limits
 
