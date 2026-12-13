@@ -2,6 +2,10 @@
 
 Kept by this repo's owning session, per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
+## 2026-12-13: 14-day check
+
+Nothing in `src/` or `test/` changed since the last entry, which covered the 0.2.0 changes (allowed origins and a tag that fails to refresh). The changes since are the merge-bot workflow, the 0.2.0 changelog and README status, and package metadata. The README's status line (110 unit tests with `next/cache.js` mocked) matches the suite as last audited. Gaps added: none.
+
 ## 2026-11-28: allowed origins and a tag that fails to refresh
 
 - Promises: a set `allowedOrigins` is the only list that counts and must hold at least one http or https address, or the plugin and `makeEndpoints` refuse to start; `Origin: null` is never accepted; an empty `serverURL` keeps the request-origin default; when a tag fails, every other tag is still tried, the reply is non-2xx with honest counts and no error text, `onRefresh` gets only the refreshed tags, nothing is warmed, and the lock and cooldown are released; the button's words are truthful for a partial or total failure; a throwing logger or a thrown non-error value never changes the outcome.
